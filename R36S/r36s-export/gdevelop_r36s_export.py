@@ -27,8 +27,33 @@ Defaults tuned for GDevelop games on the R36S:
 
 import argparse
 import os
+import shutil
 import sys
 from pathlib import Path
+
+if os.name == "nt":
+    # Python 3.12+ shutil.copy2 uses the Win32 CopyFile2 API, which
+    # older Wine versions do not implement (crash on copy). A plain
+    # buffered copy is plenty for game assets and works everywhere.
+    def _copy2_compat(src, dst, *, follow_symlinks=True):
+        if os.path.isdir(dst):
+            dst = os.path.join(dst, os.path.basename(src))
+        if not follow_symlinks and os.path.islink(src):
+            os.symlink(os.readlink(src), dst)
+        else:
+            with open(src, "rb") as fsrc, open(dst, "wb") as fdst:
+                shutil.copyfileobj(fsrc, fdst, 1024 * 256)
+        shutil.copystat(src, dst, follow_symlinks=follow_symlinks)
+        return dst
+
+    shutil.copy2 = _copy2_compat
+    _copytree_orig = shutil.copytree
+
+    def _copytree_compat(src, dst, *args, **kwargs):
+        kwargs.setdefault("copy_function", _copy2_compat)
+        return _copytree_orig(src, dst, *args, **kwargs)
+
+    shutil.copytree = _copytree_compat
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -82,6 +107,14 @@ def export_r36s(source, out_zip=None, title="", portname="", mouse=True,
 
 
 def main(argv=None):
+    # Windows consoles default to cp1252, which cannot encode the ⚠/•
+    # characters used in warnings; force UTF-8 (replacing anything the
+    # terminal still cannot show) instead of crashing mid-conversion.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     parser = argparse.ArgumentParser(
         prog="gdevelop-r36s-export",
         description="Export a GDevelop HTML5 game as a PortMaster port "
