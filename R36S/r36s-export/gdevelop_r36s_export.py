@@ -59,7 +59,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import html2r36s_core as core  # noqa: E402
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 
 
 def is_gdevelop(info):
@@ -81,6 +81,13 @@ def export_r36s(source, out_zip=None, title="", portname="", mouse=True,
     try:
         log(core.describe(info))
         if not is_gdevelop(info) and not force:
+            if lang == "pt":
+                raise ValueError(
+                    "Isso não parece um jogo exportado do GDevelop em "
+                    f"HTML5 (engine detectada: {info.engine}). No "
+                    "GDevelop, use Share/Export -> Publish on Stores "
+                    "-> Web -> Export as HTML5 Game, ou passe --force "
+                    "para converter mesmo assim.")
             raise ValueError(
                 "This does not look like a GDevelop HTML5 export "
                 f"(detected engine: {info.engine}). Export from GDevelop "
@@ -88,9 +95,14 @@ def export_r36s(source, out_zip=None, title="", portname="", mouse=True,
                 "Export as HTML5 Game, or pass --force to convert anyway."
             )
         if mouse:
-            log("• Analog stick as mouse: ON (left stick = cursor, "
-                "A = left click, B = right click, L2/R2 = wheel). "
-                "Use --no-mouse to disable.")
+            if lang == "pt":
+                log("• Analógico como mouse: LIGADO (analógico esquerdo "
+                    "= cursor, A = clique esquerdo, B = clique direito, "
+                    "L2/R2 = roda do mouse).")
+            else:
+                log("• Analog stick as mouse: ON (left stick = cursor, "
+                    "A = left click, B = right click, L2/R2 = wheel). "
+                    "Use --no-mouse to disable.")
         opts = core.ConvertOptions(
             title=title, portname=portname, fps=fps, genre=genre,
             description=description, developer=developer,
@@ -98,12 +110,112 @@ def export_r36s(source, out_zip=None, title="", portname="", mouse=True,
             include_runtime=True, shrink_images=True, cover_image=cover)
         out = out_zip or f"{core.slugify(title or info.title)}.zip"
         result = core.convert(info, opts, out, log=log)
-        log(f"Done: {result}")
-        log("Copy this .zip (do not extract) to PortMaster's autoinstall "
-            "folder on the SD card, then open PortMaster on the R36S.")
+        if lang == "pt":
+            log(f"Pronto: {Path(result).resolve()}")
+            log("Copie esse .zip (sem extrair) para a pasta autoinstall "
+                "do PortMaster no cartão SD e abra o PortMaster no R36S.")
+        else:
+            log(f"Done: {result}")
+            log("Copy this .zip (do not extract) to PortMaster's "
+                "autoinstall folder on the SD card, then open PortMaster "
+                "on the R36S.")
         return Path(result)
     finally:
         info.cleanup()
+
+
+def _pause():
+    """Wait for Enter so a double-clicked console window stays open."""
+    try:
+        input("\nPressione Enter para fechar...")
+    except (EOFError, KeyboardInterrupt):
+        pass
+
+
+def _ask(prompt):
+    """input() that returns None on EOF/Ctrl+C instead of crashing."""
+    try:
+        return input(prompt)
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return None
+
+
+def _clean_path(text):
+    """Normalize a path typed or dragged into the terminal.
+
+    Dragging a folder into a Windows console pastes its path, quoted
+    when it contains spaces; strip surrounding quotes/whitespace.
+    """
+    text = (text or "").strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        text = text[1:-1].strip()
+    return text
+
+
+def _valid_source(path):
+    p = Path(path)
+    return p.is_dir() or (p.is_file() and p.suffix.lower() == ".zip")
+
+
+def interactive_main():
+    """Guided mode for double-clicking the executable (no arguments)."""
+    print("=" * 60)
+    print(f"  GDevelop -> R36S Exporter {VERSION}")
+    print("  Converte seu jogo do GDevelop para o R36S (PortMaster)")
+    print("=" * 60)
+    print()
+    print("Primeiro, no GDevelop, exporte o jogo em HTML5:")
+    print("  Share/Export -> Publish on Stores -> Web ->")
+    print("  Export as HTML5 Game (numa pasta vazia)")
+    print()
+    print("Depois arraste a pasta do jogo exportado para dentro desta")
+    print("janela (ou digite/cole o caminho dela) e pressione Enter.")
+    print("Também aceita o .zip do jogo. Dica: arrastar a pasta sobre")
+    print("o ícone deste programa também funciona.")
+    print()
+    while True:
+        answer = _ask("Pasta (ou .zip) do jogo: ")
+        if answer is None:
+            return 1
+        source = _clean_path(answer)
+        if not source:
+            print("Nenhum caminho informado. Arraste a pasta do jogo "
+                  "para esta janela e pressione Enter.")
+            continue
+        if _valid_source(source):
+            break
+        print(f"Não encontrei '{source}'. Confira se é a pasta do "
+              "jogo exportado (ou um arquivo .zip) e tente de novo.")
+    title = _ask("Título do jogo (Enter para manter o detectado): ")
+    if title is None:
+        return 1
+    print()
+    print("Convertendo...")
+    try:
+        export_r36s(source, title=title.strip(), lang="pt")
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"\nErro: {exc}", file=sys.stderr)
+        _pause()
+        return 1
+    _pause()
+    return 0
+
+
+def _dragged_main(source):
+    """Folder/.zip dragged onto the executable icon: convert with the
+    defaults and pause at the end so the result stays visible."""
+    print(f"GDevelop -> R36S Exporter {VERSION}")
+    print(f"Convertendo: {source}")
+    print()
+    try:
+        export_r36s(source, lang="pt")
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"\nErro: {exc}", file=sys.stderr)
+        _pause()
+        return 1
+    _pause()
+    return 0
 
 
 def main(argv=None):
@@ -115,6 +227,14 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv:
+        # Double-clicked: guide the user instead of printing usage
+        # into a console window that closes immediately.
+        return interactive_main()
+    if len(argv) == 1 and not argv[0].startswith("-"):
+        # Folder/.zip dragged onto the executable icon.
+        return _dragged_main(_clean_path(argv[0]))
     parser = argparse.ArgumentParser(
         prog="gdevelop-r36s-export",
         description="Export a GDevelop HTML5 game as a PortMaster port "
