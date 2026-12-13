@@ -1,0 +1,3 @@
+#!/bin/sh
+# gdevelop-r36s-export launcher (GPL-3.0-or-later)
+exec python3 "$(dirname "$0")/gdevelop_r36s_export.py" "$@"
